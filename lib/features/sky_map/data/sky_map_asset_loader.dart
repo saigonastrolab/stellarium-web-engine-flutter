@@ -87,11 +87,7 @@ class SkyMapAssetLoader {
       final out = File('${root.path}/$relative');
       await Directory(out.parent.path).create(recursive: true);
       try {
-        final data = await rootBundle.load(key);
-        final bytes = data.buffer.asUint8List(
-          data.offsetInBytes,
-          data.lengthInBytes,
-        );
+        final bytes = await _loadBundled(key);
         await out.writeAsBytes(bytes, flush: true);
         xLog.d('SkyMap: copied $key (${bytes.length} bytes)');
       } catch (e, st) {
@@ -102,6 +98,21 @@ class SkyMapAssetLoader {
 
     await _extractSkyData(root);
     await File('${root.path}/$_versionFile').writeAsString(_version);
+  }
+
+  /// Google Play can ship `.gz` assets already decompressed with the `.gz`
+  /// suffix removed, so fall back to the name without `.gz`.
+  static Future<Uint8List> _loadBundled(String key) async {
+    try {
+      final data = await rootBundle.load(key);
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    } catch (e) {
+      if (!key.endsWith('.gz')) rethrow;
+      final fallbackKey = key.substring(0, key.length - '.gz'.length);
+      xLog.w('SkyMap: $key not found ($e), trying $fallbackKey');
+      final data = await rootBundle.load(fallbackKey);
+      return data.buffer.asUint8List(data.offsetInBytes, data.lengthInBytes);
+    }
   }
 
   /// Always syncs lightweight web assets (JS/HTML) from the app bundle to disk,
@@ -149,23 +160,30 @@ class SkyMapAssetLoader {
       'magic=${_hexPreview(bytes, 4)}',
     );
 
-    if (bytes.length < 2 || bytes[0] != 0x1f || bytes[1] != 0x8b) {
-      xLog.e(
-        'SkyMap: invalid gzip header in ${archiveFile.path}, '
-        'first bytes=${_hexPreview(bytes, 32)}',
-      );
-      throw StateError(
-        'skydata.tar.gz is not valid gzip (${bytes.length} bytes)',
-      );
-    }
+    final isGzip = bytes.length >= 2 && bytes[0] == 0x1f && bytes[1] == 0x8b;
+    final isTar = bytes.length >= 262 &&
+        String.fromCharCodes(bytes.sublist(257, 262)) == 'ustar';
 
     List<int> tarBytes;
-    try {
-      tarBytes = GZipDecoder().decodeBytes(bytes);
-      xLog.d('SkyMap: decompressed tar ${tarBytes.length} bytes');
-    } catch (e, st) {
-      xLog.e('SkyMap: gzip decode failed: $e\n$st');
-      rethrow;
+    if (isGzip) {
+      try {
+        tarBytes = GZipDecoder().decodeBytes(bytes);
+        xLog.d('SkyMap: decompressed tar ${tarBytes.length} bytes');
+      } catch (e, st) {
+        xLog.e('SkyMap: gzip decode failed: $e\n$st');
+        rethrow;
+      }
+    } else if (isTar) {
+      xLog.w('SkyMap: skydata archive is already an uncompressed tar');
+      tarBytes = bytes;
+    } else {
+      xLog.e(
+        'SkyMap: skydata archive is neither gzip nor tar in '
+        '${archiveFile.path}, first bytes=${_hexPreview(bytes, 32)}',
+      );
+      throw StateError(
+        'skydata archive is not valid gzip or tar (${bytes.length} bytes)',
+      );
     }
 
     try {

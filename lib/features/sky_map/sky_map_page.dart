@@ -220,6 +220,12 @@ class _SkyMapViewState extends State<_SkyMapView> with RouteAware {
   SkyMapCubit get _cubit => context.read<SkyMapCubit>();
   StreamSubscription<SkyPointLongPressEvent>? _longPressSub;
   StreamSubscription<SkyMapKeyEvent>? _keySub;
+  int _loadAttempt = 0;
+
+  void _retryLoad() {
+    _cubit.resetLoad();
+    setState(() => _loadAttempt++);
+  }
 
   @override
   void initState() {
@@ -311,7 +317,7 @@ class _SkyMapViewState extends State<_SkyMapView> with RouteAware {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            SkyMapWebView(cubit: _cubit),
+            SkyMapWebView(key: ValueKey(_loadAttempt), cubit: _cubit),
             _SkyMapOverlayLayer(
               onGoto: widget.onGoto,
               onSync: widget.onSync,
@@ -352,7 +358,7 @@ class _SkyMapViewState extends State<_SkyMapView> with RouteAware {
                   accentColor: widget.loadingAccentColor,
                   secondaryColor: widget.loadingSecondaryColor,
                   backgroundColors: widget.loadingBackgroundColors,
-                  onRetry: () => _cubit.start(),
+                  onRetry: _retryLoad,
                 );
               },
             ),
