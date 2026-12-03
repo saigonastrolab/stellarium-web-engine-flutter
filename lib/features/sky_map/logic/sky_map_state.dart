@@ -22,6 +22,7 @@ final class SkyMapState extends Equatable {
     this.sensorAvailable = false,
     this.followTelescope = false,
     this.statusLine,
+    this.loadError,
   });
 
   /// Default longitude derived from device timezone (15° per hour of UTC offset).
@@ -60,9 +61,10 @@ final class SkyMapState extends Equatable {
   final bool sensorAvailable;
   final bool followTelescope;
   final String? statusLine;
+  final String? loadError;
 
   /// Error message when map fails during loading, null once map is ready.
-  String? get errorMessage => !mapReady ? statusLine : null;
+  String? get errorMessage => !mapReady ? loadError : null;
 
   SkyMapState copyWith({
     DateTime? utc,
@@ -85,6 +87,8 @@ final class SkyMapState extends Equatable {
     bool? followTelescope,
     String? statusLine,
     bool clearStatus = false,
+    String? loadError,
+    bool clearLoadError = false,
   }) {
     return SkyMapState(
       utc: utc ?? this.utc,
@@ -103,6 +107,7 @@ final class SkyMapState extends Equatable {
       sensorAvailable: sensorAvailable ?? this.sensorAvailable,
       followTelescope: followTelescope ?? this.followTelescope,
       statusLine: clearStatus ? null : (statusLine ?? this.statusLine),
+      loadError: clearLoadError ? null : (loadError ?? this.loadError),
     );
   }
 
@@ -124,5 +129,6 @@ final class SkyMapState extends Equatable {
         sensorAvailable,
         followTelescope,
         statusLine,
+        loadError,
       ];
 }

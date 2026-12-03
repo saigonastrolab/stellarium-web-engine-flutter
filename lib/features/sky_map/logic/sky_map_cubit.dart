@@ -125,12 +125,20 @@ class SkyMapCubit extends Cubit<SkyMapState> {
     }
     await Future<void>.delayed(const Duration(milliseconds: 500));
     if (isClosed) return;
-    emit(state.copyWith(mapReady: true, clearStatus: true));
+    emit(
+      state.copyWith(mapReady: true, clearStatus: true, clearLoadError: true),
+    );
   }
 
   void onMapError(String message) {
     xLog.e('SkyMap: $message');
-    emit(state.copyWith(statusLine: message));
+    emit(state.copyWith(statusLine: message, loadError: message));
+  }
+
+  void resetLoad() {
+    emit(
+      state.copyWith(mapReady: false, clearStatus: true, clearLoadError: true),
+    );
   }
 
   void onObjectSelected(Map<String, dynamic> payload) {
