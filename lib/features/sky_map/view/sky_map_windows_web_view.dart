@@ -1,11 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:mlastro_skymap/features/sky_map/data/sky_map_asset_loader.dart';
 import 'package:mlastro_skymap/features/sky_map/data/sky_map_local_server.dart';
+import 'package:mlastro_skymap/features/sky_map/data/webview2_environment_starter.dart';
 import 'package:mlastro_skymap/features/sky_map/logic/sky_map_cubit.dart';
 import 'package:mlastro_skymap/utils/logger.dart';
 import 'package:webview_windows/webview_windows.dart';
@@ -83,19 +85,53 @@ class _SkyMapWindowsWebViewState extends State<SkyMapWindowsWebView> {
     });
   }
 
+  /// The WebView2 environment is shared by the whole process and can be
+  /// created only once, so every Sky Map instance waits on the same attempt.
+  /// Cleared on failure so Retry Loading tries again.
+  static Future<void>? _environmentReady;
+
   static Future<void> _ensureEnvironmentInitialized() async {
+    final pending = _environmentReady ??= _startEnvironment();
     try {
-      await WebviewController.initializeEnvironment(
-        additionalArguments: _kWebView2AdditionalArgs,
-      );
-      xLog.i('SkyMap Windows: WebView2 environment initialized with GPU/occlusion flags');
-    } on PlatformException catch (e) {
-      if (e.code != 'environment_already_initialized') {
-        xLog.w('SkyMap Windows: initializeEnvironment warning: $e');
-      }
-    } catch (e) {
-      xLog.w('SkyMap Windows: initializeEnvironment warning: $e');
+      await pending;
+    } catch (_) {
+      if (identical(_environmentReady, pending)) _environmentReady = null;
+      rethrow;
     }
+  }
+
+  static Future<void> _startEnvironment() async {
+    await WebView2EnvironmentStarter(
+      initialize: ({String? userDataPath}) =>
+          WebviewController.initializeEnvironment(
+            userDataPath: userDataPath,
+            additionalArguments: _kWebView2AdditionalArgs,
+          ),
+      fallbackUserDataPath: _fallbackUserDataPath(),
+      log: (m) => xLog.w('SkyMap Windows: $m'),
+    ).start();
+    xLog.i(
+      'SkyMap Windows: WebView2 environment initialized with GPU/occlusion flags',
+    );
+  }
+
+  /// Sibling of the plugin's default folder
+  /// (`%LOCALAPPDATA%\flutter_webview_windows\<exe name>`), used when that one
+  /// stays locked. It only holds WebView2 cache; the Sky Map stores no web data.
+  static String? _fallbackUserDataPath() {
+    final localAppData = Platform.environment['LOCALAPPDATA'];
+    if (localAppData == null || localAppData.isEmpty) return null;
+    final exe = Platform.resolvedExecutable.split(RegExp(r'[\\/]')).last;
+    final dot = exe.lastIndexOf('.');
+    final stem = dot > 0 ? exe.substring(0, dot) : exe;
+    return '$localAppData\\flutter_webview_windows\\$stem-fallback';
+  }
+
+  /// Text for the loading screen; technical details stay in the log.
+  static String _userMessageFor(Object e) {
+    if (e is WebView2StartException) return WebView2StartException.userMessage;
+    if (e is StateError) return e.message;
+    return 'Sky map Windows init failed: $e';
   }
 
   Future<void> _initWebView() async {
@@ -121,6 +157,8 @@ class _SkyMapWindowsWebViewState extends State<SkyMapWindowsWebView> {
       }
       xLog.i('SkyMap Windows: local server at $baseUrl (root=$root)');
 
+      // Must succeed before `controller.initialize()`, otherwise the plugin
+      // silently creates an environment without the GPU/WebGL flags.
       await _ensureEnvironmentInitialized();
       if (!mounted) {
         await _server.stop();
@@ -171,9 +209,10 @@ class _SkyMapWindowsWebViewState extends State<SkyMapWindowsWebView> {
         unawaited(controller.dispose());
       }
       if (mounted) {
-        setState(() => _loadError = e.toString());
+        final message = _userMessageFor(e);
+        setState(() => _loadError = message);
         if (!widget.cubit.isClosed) {
-          widget.cubit.onMapError('Sky map Windows init failed: $e');
+          widget.cubit.onMapError(message);
         }
       }
     }
@@ -222,7 +261,9 @@ class _SkyMapWindowsWebViewState extends State<SkyMapWindowsWebView> {
           }
         case 'long_press':
           if (payload is Map) {
-            widget.cubit.onSkyPointLongPress(Map<String, dynamic>.from(payload));
+            widget.cubit.onSkyPointLongPress(
+              Map<String, dynamic>.from(payload),
+            );
           }
         case 'limit_line_tap':
           if (payload is Map) {
